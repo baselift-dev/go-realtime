@@ -1,0 +1,80 @@
+name: go-realtime
+
+services:
+  postgres:
+    image: supabase/postgres:17.6.1.127
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c wal_level=logical -c max_replication_slots=20 -c max_wal_senders=20
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST: /var/run/postgresql
+    ports:
+      - "${GO_REALTIME_DB_PORT:-25432}:5432"
+    volumes:
+      - ../realtime/dev/postgres/za-permit-supabase-admin.sh:/docker-entrypoint-initdb.d/za-permit-supabase-admin.sh:ro
+      - ../realtime/dev/postgres/zb-supabase-schema.sql:/docker-entrypoint-initdb.d/zb-supabase-schema.sql:ro
+    healthcheck:
+      # The image's temporary init server accepts Unix-socket connections and
+      # then shuts down. TCP readiness avoids starting Realtime in that gap.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  realtime:
+    build: .
+    environment:
+      PORT: "4000"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: supabase_admin
+      DB_PASSWORD: postgres
+      DB_NAME: postgres
+      DB_SCHEMA: _realtime
+      DB_IP_VERSION: ipv4
+      DB_MASTER_REGION: primary
+      DB_REPLICA_HOST: postgres
+      DB_POOL_SIZE: "5"
+      DB_REPLICA_POOL_SIZE: "1"
+      DB_ENC_KEY: "1234567890123456"
+      API_JWT_SECRET: "super-secret-jwt-token-with-at-least-32-characters-long"
+      METRICS_JWT_SECRET: "super-secret-jwt-token-with-at-least-32-characters-long"
+      DASHBOARD_AUTH: basic_auth
+      DASHBOARD_USER: test_user
+      DASHBOARD_PASSWORD: test_password
+      REGION: local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${GO_REALTIME_PORT:-14000}:4000"
+    networks:
+      default:
+        aliases: [tenant-one.realtime]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  test-runner:
+    profiles: ["test"]
+    build:
+      context: .
+      target: build
+    entrypoint: ["/usr/local/go/bin/go", "run", "./test/e2e"]
+    working_dir: /src
+    environment:
+      REALTIME_URL: http://realtime:4000
+      REALTIME_WS_URL: ws://tenant-one.realtime:4000/socket/websocket
+      TENANT_HOST: tenant-one.realtime
+      TENANT_DB_HOST: postgres
+      TENANT_DB_DSN: postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable
+      ADMIN_JWT_SECRET: "super-secret-jwt-token-with-at-least-32-characters-long"
+      TENANT_JWT_SECRET: dev-secret
+      DASHBOARD_USER: test_user
+      DASHBOARD_PASSWORD: test_password
+      TEST_GO_OPERATIONS_MUTATION: "true"
+      TEST_GO_CONTROL_REPLICA: "true"
+    depends_on:
+      realtime:
+        condition: service_healthy

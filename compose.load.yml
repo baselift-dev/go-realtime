@@ -1,0 +1,95 @@
+name: go-realtime-load
+
+x-realtime-environment: &realtime-environment
+  PORT: "4000"
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_USER: supabase_admin
+  DB_PASSWORD: postgres
+  DB_NAME: postgres
+  DB_SCHEMA: _realtime
+  DB_IP_VERSION: ipv4
+  DB_MASTER_REGION: load-a
+  DB_REPLICA_HOST: postgres
+  DB_POOL_SIZE: "10"
+  DB_REPLICA_POOL_SIZE: "2"
+  DB_ENC_KEY: "1234567890123456"
+  API_JWT_SECRET: "load-test-admin-secret-with-at-least-32-characters"
+  METRICS_JWT_SECRET: "load-test-admin-secret-with-at-least-32-characters"
+  REGION_MAPPING: '{"load":"load-a"}'
+  CLUSTER_ENABLED: "true"
+  CLUSTER_HEARTBEAT_INTERVAL_MS: "250"
+  CLUSTER_NODE_TIMEOUT_MS: "1500"
+  REBALANCE_CHECK_INTERVAL_IN_MS: "1000"
+  RPC_TIMEOUT: "5000"
+  METRICS_RPC_TIMEOUT_IN_MS: "5000"
+  MAX_CONNECTIONS: "2000"
+  WEBSOCKET_OUTGOING_QUEUE_SIZE: "${LOAD_QUEUE_SIZE:-4096}"
+  WEBSOCKET_HEARTBEAT_TIMEOUT_MS: "120000"
+  RUN_JANITOR: "false"
+  LOG_LEVEL: "${LOAD_LOG_LEVEL:-warning}"
+
+services:
+  postgres:
+    image: supabase/postgres:17.6.1.127
+    command: >-
+      postgres -c config_file=/etc/postgresql/postgresql.conf
+      -c wal_level=logical -c max_replication_slots=30
+      -c max_wal_senders=30 -c max_connections=300
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST: /var/run/postgresql
+    ports:
+      - "${LOAD_DB_PORT:-26432}:5432"
+    volumes:
+      - ../realtime/dev/postgres/za-permit-supabase-admin.sh:/docker-entrypoint-initdb.d/za-permit-supabase-admin.sh:ro
+      - ../realtime/dev/postgres/zb-supabase-schema.sql:/docker-entrypoint-initdb.d/zb-supabase-schema.sql:ro
+      - load-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # The image's temporary init server accepts Unix-socket connections and
+      # then shuts down. TCP readiness avoids starting Realtime in that gap.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    cpus: "${LOAD_DB_CPUS:-2.0}"
+    mem_limit: "${LOAD_DB_MEMORY:-4g}"
+
+  realtime-a:
+    build: .
+    environment:
+      <<: *realtime-environment
+      REGION: load-a
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${LOAD_REALTIME_A_PORT:-14500}:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    cpus: "${LOAD_NODE_CPUS:-2.0}"
+    mem_limit: "${LOAD_NODE_MEMORY:-2g}"
+
+  realtime-b:
+    build: .
+    environment:
+      <<: *realtime-environment
+      REGION: load-b
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${LOAD_REALTIME_B_PORT:-14501}:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    cpus: "${LOAD_NODE_CPUS:-2.0}"
+    mem_limit: "${LOAD_NODE_MEMORY:-2g}"
+
+volumes:
+  load-postgres-data:

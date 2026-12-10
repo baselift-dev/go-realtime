@@ -1,0 +1,61 @@
+name: native-realtime
+
+services:
+  postgres:
+    image: supabase/postgres:17.6.1.127
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c wal_level=logical -c max_replication_slots=20 -c max_wal_senders=20
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST: /var/run/postgresql
+    ports:
+      - "${NATIVE_REALTIME_DB_PORT:-25532}:5432"
+    volumes:
+      - ../realtime/dev/postgres/za-permit-supabase-admin.sh:/docker-entrypoint-initdb.d/za-permit-supabase-admin.sh:ro
+      - ../realtime/dev/postgres/zb-supabase-schema.sql:/docker-entrypoint-initdb.d/zb-supabase-schema.sql:ro
+    healthcheck:
+      # The image's temporary init server accepts Unix-socket connections and
+      # then shuts down. TCP readiness avoids starting Realtime in that gap.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  realtime:
+    image: supabase/realtime:v2.111.1
+    environment:
+      PORT: "4000"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: supabase_admin
+      DB_USER_REALTIME: supabase_realtime_admin
+      DB_PASSWORD: postgres
+      DB_NAME: postgres
+      DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+      DB_ENC_KEY: "1234567890123456"
+      API_JWT_SECRET: "super-secret-jwt-token-with-at-least-32-characters-long"
+      METRICS_JWT_SECRET: "super-secret-jwt-token-with-at-least-32-characters-long"
+      DASHBOARD_AUTH: basic_auth
+      DASHBOARD_USER: test_user
+      DASHBOARD_PASSWORD: test_password
+      SECRET_KEY_BASE: UpNVntn3cDxHJpq99YMc1T1AQgQpc8kfYTuRgBiYa15BLrx8etQoXz3gZv1/u2oq
+      APP_NAME: realtime
+      DNS_NODES: "''"
+      ERL_AFLAGS: -proto_dist inet_tcp
+      REGION: local
+      RUN_JANITOR: "false"
+      SEED_SELF_HOST: "true"
+      SLOT_NAME_SUFFIX: native_diff
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${NATIVE_REALTIME_PORT:-14100}:4000"
+    networks:
+      default:
+        aliases: [tenant-one.realtime]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 10s

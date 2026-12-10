@@ -1,0 +1,7 @@
+/bin/
+/dist/
+/results/
+*.prof
+*.test
+.env
+artifacts/
